@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>דשבורד שיחות - חיבור ישיר לנתונים</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .header { background: #1e293b; color: white; padding: 20px; border-radius: 15px; margin-bottom: 20px; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .stat-card { background: var(--card); padding: 20px; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); text-align: center; }
+        .stat-card h3 { margin: 0; color: #64748b; font-size: 0.9rem; }
+        .stat-card div { font-size: 1.8rem; font-weight: bold; margin-top: 5px; color: var(--primary); }
+        .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .chart-container { background: var(--card); padding: 20px; border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .status-bar { font-size: 0.8rem; margin-top: 10px; opacity: 0.8; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; background: white; border-radius: 12px; overflow: hidden; }
+        th, td { padding: 12px; text-align: right; border-bottom: 1px solid #e2e8f0; }
+        th { background: #f1f5f9; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h1>דשבורד ניתוח שיחות - עדכון חי</h1>
+        <div id="connectionStatus" class="status-bar">מתחבר לנתונים...</div>
+    </div>
+
+    <div class="stats-grid" id="stats">
+        </div>
+
+    <div class="charts-grid">
+        <div class="chart-container">
+            <h3>נפח שיחות לפי סניף</h3>
+            <canvas id="branchesChart"></canvas>
+        </div>
+        <div class="chart-container">
+            <h3>שיחות לאורך זמן</h3>
+            <canvas id="trendChart"></canvas>
+        </div>
+    </div>
+
+    <table id="dataTable">
+        <thead>
+            <tr>
+                <th>תור</th>
+                <th>שיחות</th>
+                <th>נענו</th>
+                <th>נטשו</th>
+                <th>זמן המתנה</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<script>
+    // הגדרות גיליון
+    const SHEET_ID = '1aFeVxJ6vFeq5J_autXzq5MAobRR_BwlG4YBPX-2W4R8';
+    const SHEET_NAME = 'גיליון4'; // וודא שזה השם המדויק של הלשונית
+    const CSV_URL = `https://docs.google.com/spreadsheets/d/e/2PACX-1vTAtc0vyPuariz_HuCrOWuZmjDc2CbUpvZxWemBbNfjvYNMLFXG1nBRWZQSQwu1Cl5Yi2ZY8nuL2s52/pub?output=csv}`;
+
+    let rawData = [];
+
+    async function fetchData() {
+        try {
+            const response = await fetch(CSV_URL);
+            const csvText = await response.text();
+            rawData = parseCSV(csvText);
+            document.getElementById('connectionStatus').innerText = `עודכן לאחרונה: ${new Date().toLocaleTimeString()}`;
+            renderDashboard();
+        } catch (error) {
+            console.error("Error fetching data:", error);
+            document.getElementById('connectionStatus').innerText = "שגיאה בחיבור לנתונים";
+        }
+    }
+
+    function parseCSV(csv) {
+        // פירוק שורות תוך התעלמות ממרכאות כפולות של CSV
+        const lines = csv.split('\n').map(line => line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/));
+        const headers = lines[0].map(h => h.replace(/"/g, '').trim());
+        
+        return lines.slice(1).map(line => {
+            let obj = {};
+            line.forEach((cell, i) => {
+                let cleanCell = cell ? cell.replace(/"/g, '').trim() : "";
+                obj[headers[i]] = cleanCell;
+            });
+            return obj;
+        }).filter(item => item["שם התור"]); // סינון שורות ריקות
+    }
+
+    function renderDashboard() {
+        // חישוב KPI
+        const totalCalls = rawData.reduce((sum, row) => sum + (parseInt(row["שיחות נכנסות"]) || 0), 0);
+        const totalAnswered = rawData.reduce((sum, row) => sum + (parseInt(row["שיחות שנענו"]) || 0), 0);
+        const avgAnswerRate = totalCalls > 0 ? ((totalAnswered / totalCalls) * 100).toFixed(1) : 0;
+
+        const statsHtml = `
+            <div class="stat-card"><h3>סה"כ שיחות</h3><div>${totalCalls.toLocaleString()}</div></div>
+            <div class="stat-card"><h3>שיחות שנענו</h3><div>${totalAnswered.toLocaleString()}</div></div>
+            <div class="stat-card"><h3>% מענה כולל</h3><div>${avgAnswerRate}%</div></div>
+        `;
+        document.getElementById('stats').innerHTML = statsHtml;
+
+        // מילוי טבלה
+        const tbody = document.querySelector("#dataTable tbody");
+        tbody.innerHTML = rawData.slice(0, 10).map(row => `
+            <tr>
+                <td>${row["שם התור"]}</td>
+                <td>${row["שיחות נכנסות"]}</td>
+                <td>${row["שיחות שנענו"]}</td>
+                <td>${row["שיחות שננטשו"]}</td>
+                <td>${row["ממוצע זמן המתנה"]}</td>
+            </tr>
+        `).join('');
+
+        updateCharts();
+    }
+
+    function updateCharts() {
+        const ctx1 = document.getElementById('branchesChart').getContext('2d');
+        const branchLabels = rawData.slice(0, 7).map(r => r["שם התור"].split('-')[1] || r["שם התור"]);
+        const branchData = rawData.slice(0, 7).map(r => parseInt(r["שיחות נכנסות"]));
+
+        new Chart(ctx1, {
+            type: 'bar',
+            data: {
+                labels: branchLabels,
+                datasets: [{
+                    label: 'שיחות נכנסות',
+                    data: branchData,
+                    backgroundColor: '#2563eb'
+                }]
+            },
+            options: { responsive: true, plugins: { legend: { display: false } } }
+        });
+    }
+
+    // הפעלה ראשונית
+    fetchData();
+    // עדכון אוטומטי כל 5 דקות
+    setInterval(fetchData, 300000);
+
+</script>
+
+</body>
+</html>
